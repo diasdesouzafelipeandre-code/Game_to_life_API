@@ -1,11 +1,15 @@
-from fastapi import FastAPI, HTTPException,Form,Depends
+from fastapi import FastAPI, HTTPException, Form, Depends, APIRouter
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 from starlette import status
-from app.db import User, create_db_and_tables, get_async_session, Categories, Activities, XPLog, XPBalance,User_Activities,Streak,Difficulty
+from app.db import User, create_db_and_tables, get_async_session, Categories, Activities, XPLog, XPBalance, User_Activities, Streak, Difficulty
 from sqlalchemy.ext.asyncio import AsyncSession
 from contextlib import asynccontextmanager
-from app.schemas import CreateUser, CreateCategory, CreateActivities, CreateXPLog,CreateXPBalance,CreateUser_activity,CreateStreak,CreateDifficulty
+from app.schemas import (CreateUser, CreateCategory, CreateActivities, CreateXPLog, CreateXPBalance,
+                         CreateUser_activity, CreateStreak, CreateDifficulty, UserLoginSchema)
+from app.auth.auth_handler import sign_jwt, decode_jwt
+import uuid
 
 
 @asynccontextmanager
@@ -14,10 +18,54 @@ async def lifespan(app: FastAPI):
     yield
 
 app = FastAPI(lifespan=lifespan)
+security = HTTPBearer()
+auth_router = APIRouter(prefix="/auth/jwt", tags=["auth"])
+app.include_router(auth_router)
 
 @app.get("/")
 async def root():
     return {"message": "Hello World"}
+
+async def authenticate_user(data: UserLoginSchema, session: AsyncSession = Depends(get_async_session)):
+    result = await session.execute(select(User).where(User.email == data.email))
+    user = result.scalar_one_or_none()
+    if user is None or user.hashed_password != data.password:
+        return None
+    return user
+
+async def get_current_user(
+    credentials: HTTPAuthorizationCredentials = Depends(security),
+    session: AsyncSession = Depends(get_async_session),
+):
+    payload = decode_jwt(credentials.credentials)
+    user_id = payload.get("user_id") if payload else None
+    if not user_id:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired token")
+    try:
+        user_uuid = uuid.UUID(user_id)
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token payload")
+
+    result = await session.execute(select(User).where(User.id == user_uuid))
+    user = result.scalar_one_or_none()
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
+    return user
+
+@app.post("/login")
+async def login(data: UserLoginSchema, session: AsyncSession = Depends(get_async_session)):
+    user = await authenticate_user(data, session)
+    if user:
+        token = sign_jwt(str(user.id))
+        return token
+    raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password")
+
+@auth_router.post("/login")
+async def auth_login(data: UserLoginSchema, session: AsyncSession = Depends(get_async_session)):
+    user = await authenticate_user(data, session)
+    if user:
+        return sign_jwt(str(user.id))
+    raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password")
 
 @app.post("/user")
 async def create_user(
@@ -138,7 +186,10 @@ async def create_streak(
 ## GET Classes
 
 @app.get("/users")
-async def get_users(session: AsyncSession = Depends (get_async_session)):
+async def get_users(
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session),
+):
 
     results = await session.execute(select(User))
     users = [row[0] for row in results]
@@ -276,3 +327,4 @@ async def get_streaks(session: AsyncSession = Depends (get_async_session)):
             }
         )
     return {"streaks": streaks_data}
+

@@ -14,6 +14,8 @@ DATABASE_URL = "sqlite+aiosqlite:///./test.db"
 class Base(DeclarativeBase):
     pass
 
+
+
 class User(Base):
     __tablename__ = "user"
 

@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, EmailStr, Field
 from uuid import UUID, uuid4
 from datetime import datetime
 
@@ -35,4 +35,13 @@ class CreateStreak(BaseModel):
 class CreateDifficulty(BaseModel):
     name: str
     xp_multiplier: float
-
+class UserLoginSchema(BaseModel):
+    email: EmailStr = Field(...)
+    password: str = Field(...)
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "email": "abdulazeez@x.com",
+                "password": "weakpassword"
+            }
+        }
